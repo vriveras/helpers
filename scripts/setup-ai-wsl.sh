@@ -2,6 +2,28 @@
 # WSL AI/CUDA Development Environment Setup Script
 set -euo pipefail
 
+# Everything runs inside main() so bash reads the whole file before executing:
+# with `curl | bash` (or the sed | bash from setup-ai-devtools.ps1), a command
+# reading stdin could otherwise eat the rest of the script.
+main() {
+
+# ── Config ────────────────────────────────────────────────────────────────────
+PYTHON_VERSION="${PYTHON_VERSION:-3.12}"     # same as macOS / Windows
+ML_VENV="${ML_VENV:-$HOME/.venvs/ml}"
+RAW_BASE="https://raw.githubusercontent.com/vriveras/helpers/main/scripts"
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+shared_file() {   # ml-requirements.txt / ml-smoke-test.py: local copy, else fetch from the repo
+    if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$1" ]; then
+        echo "$SCRIPT_DIR/$1"
+    else
+        local tmp="${TMPDIR:-/tmp}/helpers-$1"
+        curl -fsSL "$RAW_BASE/$1" -o "$tmp" && echo "$tmp"
+    fi
+}
+
 # Ensure common system paths are available (WSL non-login shell may have minimal PATH)
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 
@@ -52,7 +74,7 @@ echo "                ██╔══██║██║    ██║  ██║�
 echo "                ██║  ██║██║    ██████╔╝███████╗ ╚████╔╝ "
 echo "                ╚═╝  ╚═╝╚═╝    ╚═════╝ ╚══════╝  ╚═══╝  "
 echo -e "${NC}"
-echo -e "  ${DIM}Setting up CUDA/AI Development Environment${NC}"
+echo -e "  ${DIM}Setting up CUDA/AI Development Environment (shared stack with macOS / Windows)${NC}"
 echo -e "  ${DIM}WSL · Ubuntu · $(date '+%A, %B %d %Y  %H:%M')${NC}"
 echo ""
 
@@ -76,7 +98,6 @@ fi
 log "Detecting GPU via nvidia-smi..."
 GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader,nounits 2>/dev/null | head -1 | xargs)
 DRIVER_VERSION=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader,nounits 2>/dev/null | head -1 | xargs)
-CUDA_DRIVER_VERSION=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader,nounits 2>/dev/null | head -1 | xargs)
 SUPPORTED_CUDA=$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: \([0-9.]*\).*/\1/p' | head -1)
 SUPPORTED_CUDA="${SUPPORTED_CUDA:-unknown}"
 
@@ -149,7 +170,7 @@ else
 
         # Install CUDA toolkit (use meta-package that matches the driver's supported version)
         log "Installing cuda-toolkit (this may take a while)..."
-        sudo -n apt-get install -y -q cuda-toolkit 2>/dev/null || sudo -n apt-get install -y -q cuda-toolkit-12-6 2>/dev/null || {
+        sudo -n apt-get install -y -q cuda-toolkit 2>/dev/null || {
             warn "cuda-toolkit install failed — try manually: sudo apt-get install cuda-toolkit"
         }
 
@@ -166,24 +187,6 @@ else
     fi
 fi
 
-# Add CUDA env vars to bashrc
-MARKER_AI="# >>> ai-setup >>>"
-if ! grep -qF "$MARKER_AI" "$HOME/.bashrc"; then
-    log "Adding CUDA environment variables to ~/.bashrc..."
-    cat >> "$HOME/.bashrc" <<'CUDA_ENV'
-
-# >>> ai-setup >>>
-# CUDA Toolkit
-export CUDA_HOME=/usr/local/cuda
-export PATH=$CUDA_HOME/bin:$PATH
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:${LD_LIBRARY_PATH:-}
-# <<< ai-setup <<<
-CUDA_ENV
-    ok "CUDA env vars added to ~/.bashrc"
-else
-    warn "CUDA env block already present in ~/.bashrc — skipped"
-fi
-
 # Verify nvcc
 log "Verifying nvcc..."
 if command -v nvcc &>/dev/null; then
@@ -193,141 +196,133 @@ else
     warn "nvcc not found — CUDA toolkit may not be installed"
 fi
 
+
 # ── cuDNN ─────────────────────────────────────────────────────────────────────
 section "cuDNN"
-if dpkg -l libcudnn9-cuda-12 &>/dev/null 2>&1; then
-    ok "cuDNN already installed"
+# PyTorch wheels bundle their own cuDNN; the system copy is for building CUDA code.
+CUDA_MAJOR="$(nvcc --version 2>/dev/null | sed -n 's/.*release \([0-9]*\)\..*/\1/p')"
+CUDA_MAJOR="${CUDA_MAJOR:-12}"
+if dpkg -s "libcudnn9-cuda-${CUDA_MAJOR}" &>/dev/null; then
+    ok "cuDNN 9 for CUDA ${CUDA_MAJOR} already installed"
 elif ! $CAN_SUDO; then
-    warn "cuDNN not installed and sudo unavailable — skipping"
+    warn "cuDNN not installed and sudo unavailable — skipping (PyTorch bundles its own)"
+elif sudo -n apt-get install -y -q "libcudnn9-cuda-${CUDA_MAJOR}" "libcudnn9-dev-cuda-${CUDA_MAJOR}"; then
+    ok "cuDNN 9 for CUDA ${CUDA_MAJOR} installed"
 else
-    log "Installing cuDNN 9 for CUDA 12..."
-    sudo -n apt-get install -y -q libcudnn9-cuda-12 libcudnn9-dev-cuda-12
-    ok "cuDNN 9 installed"
-fi
-
-# Verify cuDNN header
-if [ -f /usr/include/cudnn.h ] || find /usr/include -name "cudnn_version.h" -print -quit 2>/dev/null | grep -q .; then
-    ok "cuDNN headers found"
-else
-    warn "cuDNN headers not found in expected location — PyTorch may bundle its own"
+    warn "cuDNN apt install failed — PyTorch bundles cuDNN, so this only matters for custom CUDA builds"
 fi
 
 # ── Build Dependencies ────────────────────────────────────────────────────────
 section "Build Dependencies"
 if $CAN_SUDO; then
-    log "Installing build packages..."
-    sudo -n apt-get install -y -q build-essential cmake ninja-build git \
-        python3-dev libffi-dev libssl-dev zlib1g-dev \
-        libbz2-dev libreadline-dev libsqlite3-dev libncurses-dev \
-        liblzma-dev libxml2-dev libxmlsec1-dev tk-dev
+    log "Installing build packages (for flash-attn / custom CUDA kernels)..."
+    sudo -n apt-get install -y -q build-essential cmake ninja-build git python3-dev \
+        libffi-dev libssl-dev zlib1g-dev ffmpeg
     ok "Build dependencies installed"
 else
     warn "sudo unavailable — skipping build dependency installation"
 fi
 
-# ── Python Environment ────────────────────────────────────────────────────────
-section "Python Environment"
-
-# Ensure pyenv is in PATH (needed when invoked as non-login shell)
-if [ -z "${PYENV_ROOT:-}" ] && [ -d "$HOME/.pyenv" ]; then
-    export PYENV_ROOT="$HOME/.pyenv"
-    export PATH="$PYENV_ROOT/bin:$PYENV_ROOT/shims:$PATH"
-    eval "$(pyenv init -)" 2>/dev/null || true
+# ── uv + Python ───────────────────────────────────────────────────────────────
+section "Python ${PYTHON_VERSION} (uv)"
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v uv &>/dev/null; then
+    log "Installing uv..."
+    curl -LsSf https://astral.sh/uv/install.sh | sh -s -- --no-modify-path
 fi
+command -v uv &>/dev/null || die "uv install failed — see https://docs.astral.sh/uv/"
+ok "$(uv --version)"
+uv python install "$PYTHON_VERSION"
+ok "Python ${PYTHON_VERSION} available via uv"
+for tool in ruff jupyterlab huggingface_hub; do
+    uv tool install --quiet "$tool" 2>/dev/null || uv tool upgrade --quiet "$tool" 2>/dev/null || true
+done
+ok "ruff, jupyter-lab, hf on PATH (~/.local/bin)"
 
-# Check for pyenv
-if [ -d "$HOME/.pyenv" ]; then
-    export PYENV_ROOT="$HOME/.pyenv"
-    export PATH="$PYENV_ROOT/bin:$PATH"
-    eval "$(pyenv init -)" || true
-    ok "pyenv found: $(pyenv --version)"
+# ── ML virtualenv ─────────────────────────────────────────────────────────────
+section "ML Environment"
+if [ -x "$ML_VENV/bin/python" ]; then
+    log "Reusing existing venv: ${ML_VENV}"
 else
-    warn "pyenv not installed — run setup-wsl.sh first for full environment setup"
-    die "pyenv is required for Python management"
+    log "Creating venv: ${ML_VENV}"
+    uv venv "$ML_VENV" --python "$PYTHON_VERSION"
 fi
+ok "venv ready → activate with: ml"
 
-# Install Python 3.11.9
-PYTHON_VERSION="3.11.9"
-if pyenv versions --bare | grep -qF "$PYTHON_VERSION"; then
-    log "Python ${PYTHON_VERSION} already installed"
-else
-    log "Installing Python ${PYTHON_VERSION} via pyenv (this may take a while)..."
-    pyenv install "$PYTHON_VERSION"
-fi
+pip_install() {
+    local label="$1"; shift
+    log "Installing ${label}..."
+    if uv pip install --python "$ML_VENV/bin/python" --upgrade --quiet "$@"; then
+        ok "${label}"
+    else
+        warn "${label} — some packages failed, see log"
+    fi
+}
 
-pyenv global "$PYTHON_VERSION"
-ok "Python $(python --version 2>&1 | awk '{print $2}') (global)"
-
-# ── PyTorch + AI Libraries ────────────────────────────────────────────────────
 section "PyTorch + AI Libraries"
-
-log "Upgrading pip..."
-python -m pip install --upgrade pip -q
-
-log "Installing PyTorch with CUDA 12.4 support..."
-python -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124 -q
-ok "PyTorch installed"
-
-log "Installing Triton..."
-python -m pip install triton -q
-ok "Triton installed"
-
-log "Installing flash-attention (may fail if build requirements not met)..."
-if python -m pip install flash-attn --no-build-isolation -q 2>&1; then
+# Same package list as macOS and Windows. --torch-backend auto reads the NVIDIA
+# driver and installs the matching CUDA build of PyTorch (and Triton with it).
+pip_install "Shared ML stack (ml-requirements.txt: PyTorch CUDA, HF, research toolkit, tracking…)" \
+    --torch-backend auto -r "$(shared_file ml-requirements.txt)"
+# NVIDIA-only extras: quantization, fused kernels, multi-GPU training
+pip_install "CUDA extras (bitsandbytes, liger-kernel, deepspeed)" bitsandbytes liger-kernel deepspeed
+log "Installing flash-attention (prebuilt wheel or a long compile — may fail on new CUDA)..."
+if uv pip install --python "$ML_VENV/bin/python" --quiet --no-build-isolation flash-attn; then
     ok "flash-attention installed"
 else
-    warn "flash-attention failed to compile — install manually later if needed"
+    warn "flash-attention not installed — PyTorch's built-in SDPA attention works without it"
 fi
 
-log "Installing HuggingFace + utilities..."
-python -m pip install -q \
-    transformers accelerate bitsandbytes datasets \
-    evaluate safetensors tokenizers huggingface-hub \
-    scipy numpy pandas matplotlib jupyter ipykernel
-ok "HuggingFace ecosystem installed"
+# ── Jupyter kernel ────────────────────────────────────────────────────────────
+section "Jupyter Kernel"
+if "$ML_VENV/bin/python" -m ipykernel install --user --name ml --display-name "Python (ml)" >/dev/null 2>&1; then
+    ok "Kernel 'Python (ml)' registered — pick it in VS Code / Jupyter"
+else
+    warn "Could not register Jupyter kernel"
+fi
 
-log "Installing CUDA-accelerated tools..."
-python -m pip install -q cupy-cuda12x
-python -m pip install -q ninja packaging wheel setuptools
-ok "CUDA tools installed (cupy, ninja, packaging)"
+# ── Shell config (.bashrc) ────────────────────────────────────────────────────
+section "Shell Configuration"
+BASHRC="$HOME/.bashrc"
+touch "$BASHRC"
+MARKER_BEGIN="# >>> ai-setup >>>"
+MARKER_END="# <<< ai-setup <<<"
+# Replace the managed block on every run so updates reach existing machines
+sed -i "/^${MARKER_BEGIN}\$/,/^${MARKER_END}\$/d" "$BASHRC"
+cat >> "$BASHRC" <<BASHRC_AI
+${MARKER_BEGIN}
+# CUDA Toolkit
+export CUDA_HOME=/usr/local/cuda
+export PATH="\$CUDA_HOME/bin:\$PATH"
+export LD_LIBRARY_PATH="\$CUDA_HOME/lib64:\${LD_LIBRARY_PATH:-}"
+export HF_HOME="\$HOME/.cache/huggingface"
+alias ml='source ${ML_VENV}/bin/activate'
+${MARKER_END}
+BASHRC_AI
+ok "~/.bashrc → CUDA paths, HF_HOME, 'ml' alias"
 
 # ── Verification ──────────────────────────────────────────────────────────────
 section "Verification"
-
 log "nvidia-smi:"
-nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
-echo ""
-
-log "nvcc:"
-if command -v nvcc &>/dev/null; then
-    nvcc --version | tail -1
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader || true
+log "GPU + looped transformer smoke test (scripts/ml-smoke-test.py, shared with Mac/Windows):"
+SMOKE_OUT="$("$ML_VENV/bin/python" "$(shared_file ml-smoke-test.py)" 2>&1)" && SMOKE_RC=0 || SMOKE_RC=$?
+echo "$SMOKE_OUT" | grep -v '^SMOKE_TEST_DEVICE='
+SMOKE_DEV="$(echo "$SMOKE_OUT" | sed -n 's/^SMOKE_TEST_DEVICE=//p')"
+if [ "$SMOKE_RC" -eq 0 ] && [ "$SMOKE_DEV" = "cuda" ]; then
+    ok "Looped transformer trains on the NVIDIA GPU (CUDA)"
+elif [ "$SMOKE_RC" -eq 0 ]; then
+    warn "Looped transformer trains, but on ${SMOKE_DEV:-cpu} — PyTorch cannot see the GPU"
 else
-    echo "  (not available)"
+    warn "Looped transformer smoke test failed — see log"
 fi
-echo ""
-
-log "Python:"
-python --version
-echo ""
-
-log "PyTorch + CUDA check:"
-python -c "
-import torch
-print(f'  PyTorch {torch.__version__}')
-print(f'  CUDA available: {torch.cuda.is_available()}')
-if torch.cuda.is_available():
-    print(f'  CUDA version: {torch.version.cuda}')
-    print(f'  Device: {torch.cuda.get_device_name(0)}')
-    print(f'  cuDNN: {torch.backends.cudnn.version()}')
-"
-ok "PyTorch CUDA verification passed"
-
-log "Triton check:"
-if python -c "import triton; print(f'  Triton {triton.__version__}')" 2>/dev/null; then
-    ok "Triton verified"
-else
-    warn "Triton import failed — may need a compatible GPU kernel"
-fi
+for mod in triton bitsandbytes flash_attn; do
+    if "$ML_VENV/bin/python" -c "import ${mod}" &>/dev/null; then
+        ok "${mod} imports"
+    else
+        warn "${mod} not importable"
+    fi
+done
 
 # ── Done ──────────────────────────────────────────────────────────────────────
 echo ""
@@ -357,10 +352,13 @@ echo -e "  Totals: ${GREEN}${OK_COUNT} passed${NC}, ${YELLOW}${WARN_COUNT} warni
 echo ""
 
 echo -e "  ${BOLD}Next steps:${NC}"
-echo -e "  ${DIM}1.${NC}  source ~/.bashrc"
-echo -e "  ${DIM}2.${NC}  python -c \"import torch; print(torch.cuda.is_available())\""
-echo -e "  ${DIM}3.${NC}  python -c \"import torch; x = torch.randn(1000,1000).cuda(); print(x @ x.T)\""
+echo -e "  ${DIM}1.${NC}  source ~/.bashrc && ml"
+echo -e "  ${DIM}2.${NC}  hf auth login      ${DIM}(Hugging Face — gated models like Llama)${NC}"
+echo -e "  ${DIM}3.${NC}  wandb login        ${DIM}(experiment tracking, optional)${NC}"
 echo ""
 echo -e "  ${DIM}Log file: ${LOG_FILE}${NC}"
 echo -e "  ${DIM}Finished: $(date '+%H:%M')${NC}"
 echo ""
+}
+
+main "$@"

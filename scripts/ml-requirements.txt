@@ -1,0 +1,77 @@
+# Shared ML environment — installed into ~/.venvs/ml by every AI setup script:
+#   setup-ai-mac.sh (Apple GPU / MPS) · setup-ai-wsl.sh (CUDA) · setup-ai-devtools.ps1 (CUDA)
+#
+# Installed with:  uv pip install --torch-backend auto -r ml-requirements.txt
+# --torch-backend auto picks the right PyTorch build per machine: the CUDA build that
+# matches the NVIDIA driver on Linux/Windows, the standard (Metal/MPS) build on macOS.
+# Platform-only extras (MLX on Mac; bitsandbytes, flash-attn, Triton on NVIDIA) are
+# added by each script.
+
+# ── Deep learning ─────────────────────────────────────────────────────────────
+torch
+torchvision
+torchaudio
+
+# ── Hugging Face: training & fine-tuning ──────────────────────────────────────
+transformers
+datasets
+accelerate
+peft
+trl
+evaluate
+tokenizers
+sentencepiece
+safetensors
+huggingface_hub              # includes the `hf` CLI
+sentence-transformers
+
+# ── Model research (custom / looped / recurrent-depth architectures) ──────────
+einops
+x-transformers
+lightning
+hydra-core
+omegaconf
+tiktoken
+torchinfo
+jaxtyping
+pytest
+
+# ── Scientific & data ─────────────────────────────────────────────────────────
+numpy
+scipy
+pandas
+polars
+pyarrow
+scikit-learn
+matplotlib
+seaborn
+plotly
+tqdm
+rich
+python-dotenv
+
+# ── Classic ML ────────────────────────────────────────────────────────────────
+xgboost
+lightgbm
+optuna
+
+# ── Experiment tracking ───────────────────────────────────────────────────────
+wandb
+tensorboard
+mlflow
+
+# ── Notebooks ─────────────────────────────────────────────────────────────────
+jupyterlab
+ipykernel
+ipywidgets
+
+# ── Serving & export ──────────────────────────────────────────────────────────
+onnx
+onnxruntime
+fastapi
+uvicorn[standard]
+gradio
+
+# ── LLM SDKs ──────────────────────────────────────────────────────────────────
+anthropic
+openai

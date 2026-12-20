@@ -38,6 +38,10 @@ curl -fsSL https://raw.githubusercontent.com/vriveras/helpers/main/scripts/setup
 
 Re-running is safe: `bash ~/local/sources/helpers/scripts/setup-mac.sh`
 
+Run it in the macOS **Terminal** app (or Ghostty), not in an editor or app-embedded terminal:
+an app that restarts to update would stop the setup with it. It takes 30–60 minutes, and macOS
+may ask for your password a few times while apps install.
+
 ## Scripts
 
 | Script | Platform | What it does |

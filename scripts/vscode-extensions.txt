@@ -7,8 +7,7 @@ usernamehw.errorlens
 eamodio.gitlens
 github.vscode-pull-request-github
 github.vscode-github-actions
-github.copilot
-github.copilot-chat
+# GitHub Copilot + Copilot Chat are built into VS Code now — no install needed
 anthropic.claude-code
 christian-kohler.path-intellisense
 streetsidesoftware.code-spell-checker

@@ -376,13 +376,14 @@ if [ "$SETUP_MOBILE" = "1" ]; then
     if [ -z "$XCODE_APP" ]; then
         log "Xcode is ~15 GB and needs your Apple ID (App Store)."
         if [ "$TTY" != "/dev/null" ] && ask "Install Xcode now from the App Store?" n; then
-            if mas install 497799835; then
-                XCODE_APP="$(ls -d /Applications/Xcode*.app 2>/dev/null | head -1 || true)"
-            else
-                warn "Xcode: sign in to the App Store app, then run: mas install 497799835"
+            # mas 7+ needs root to install (it writes the App Store receipt into the app)
+            if ! sudo mas install 497799835; then
+                warn "mas reported an error — if Xcode is missing, sign in to the App Store app, then run: sudo mas install 497799835"
             fi
+            # Re-check either way: the download can succeed even when mas reports an error
+            XCODE_APP="$(ls -d /Applications/Xcode*.app 2>/dev/null | head -1 || true)"
         else
-            warn "Xcode skipped — later: mas install 497799835  (or: xcodes install --latest)"
+            warn "Xcode skipped — later: sudo mas install 497799835  (or: xcodes install --latest)"
         fi
     fi
     if [ -n "$XCODE_APP" ]; then

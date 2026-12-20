@@ -9,7 +9,6 @@ def enabled?(name)
 end
 
 tap "hashicorp/tap"
-tap "oven-sh/bun"
 
 # ── Shell & everyday CLI ─────────────────────────────────────────────────────
 brew "git"
@@ -49,7 +48,7 @@ brew "pkgconf"
 brew "fnm"                      # Node version manager (same as Windows setup)
 brew "uv"                       # Python versions, venvs, packages
 brew "pnpm"
-brew "oven-sh/bun/bun"
+brew "bun"
 brew "deno"
 brew "go"
 brew "rustup"
@@ -65,7 +64,7 @@ brew "nginx"
 brew "mkcert"                   # trusted HTTPS on localhost
 brew "nss"
 brew "httpie"
-brew "hashicorp/tap/terraform"
+brew "hashicorp/tap/terraform"   # third-party tap: setup-mac.sh runs `brew trust` for it
 brew "awscli"
 cask "azure-cli"
 brew "flyctl"

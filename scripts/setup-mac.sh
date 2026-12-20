@@ -197,7 +197,15 @@ ok "$(brew --version | head -1)"
 
 # ── Packages & Apps ───────────────────────────────────────────────────────────
 section "Packages & Apps (dev-config.Brewfile)"
+# Newer Homebrew refuses third-party tap packages until they are trusted.
+# Trust exactly the ones the Brewfile names (older Homebrew lacks `brew trust`).
+TAP_PKGS="$(sed -nE 's/^[[:space:]]*brew "([^"/]+\/[^"/]+\/[^"]+)".*/\1/p' "$SCRIPT_DIR/dev-config.Brewfile")"
+if [ -n "$TAP_PKGS" ] && brew trust --help &>/dev/null; then
+    # shellcheck disable=SC2086
+    brew trust --formula $TAP_PKGS &>/dev/null && ok "Trusted tap formulae: $(echo $TAP_PKGS | tr '\n' ' ')"
+fi
 log "Running brew bundle — this is the long part (15–40 min on a new Mac)..."
+log "macOS may ask for your password again while installing some apps — that's expected."
 if brew bundle --file="$SCRIPT_DIR/dev-config.Brewfile"; then
     ok "All Brewfile packages installed"
 else

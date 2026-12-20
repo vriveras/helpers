@@ -1,0 +1,62 @@
+# VS Code extensions installed by setup-mac.sh (one ID per line, # for comments)
+
+# ── General ──────────────────────────────────────────────────────────────────
+editorconfig.editorconfig
+esbenp.prettier-vscode
+usernamehw.errorlens
+eamodio.gitlens
+github.vscode-pull-request-github
+github.vscode-github-actions
+github.copilot
+github.copilot-chat
+anthropic.claude-code
+christian-kohler.path-intellisense
+streetsidesoftware.code-spell-checker
+gruntfuggly.todo-tree
+mikestead.dotenv
+yzhang.markdown-all-in-one
+ms-vscode-remote.remote-ssh
+ms-vscode-remote.remote-containers
+ms-azuretools.vscode-docker
+redhat.vscode-yaml
+tamasfe.even-better-toml
+humao.rest-client
+pkief.material-icon-theme
+
+# ── Web ──────────────────────────────────────────────────────────────────────
+dbaeumer.vscode-eslint
+biomejs.biome
+bradlc.vscode-tailwindcss
+prisma.prisma
+vitest.explorer
+ms-playwright.playwright
+astro-build.astro-vscode
+vue.volar
+svelte.svelte-vscode
+denoland.vscode-deno
+
+# ── Python / ML ──────────────────────────────────────────────────────────────
+ms-python.python
+ms-python.vscode-pylance
+ms-python.debugpy
+charliermarsh.ruff
+ms-toolsai.jupyter
+ms-toolsai.datawrangler
+mechatroner.rainbow-csv
+
+# ── Other languages ──────────────────────────────────────────────────────────
+rust-lang.rust-analyzer
+golang.go
+ms-dotnettools.csdevkit
+hashicorp.terraform
+
+# ── Mobile ───────────────────────────────────────────────────────────────────
+msjsdiag.vscode-react-native
+expo.vscode-expo-tools
+dart-code.dart-code
+dart-code.flutter
+swiftlang.swift-vscode
+
+# ── Databases ────────────────────────────────────────────────────────────────
+mtxr.sqltools
+mtxr.sqltools-driver-pg

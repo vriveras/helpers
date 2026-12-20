@@ -2,8 +2,8 @@
 #
 # This is a trimmed fork of microsoft/WindowsDeveloperConfig's dev-config.winget.
 # Everything setup-windows.ps1 already installs (PowerShell 7, Git, GitHub CLI,
-# VS Code, .NET SDK, Oh My Posh, Node via fnm, Python via pyenv) has been removed
-# to avoid duplication and tool conflicts.
+# VS Code, .NET SDK, Oh My Posh, Node via fnm, and everything in winget-packages.txt)
+# has been removed to avoid duplication and tool conflicts. Python is managed by uv.
 #
 # What remains is purely additive: Windows OS/Explorer/taskbar settings, Windows
 # Terminal + Cascadia Nerd Fonts + default profile, extra tools (PowerToys,

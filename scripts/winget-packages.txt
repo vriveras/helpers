@@ -1,0 +1,60 @@
+# Windows packages for setup-windows.ps1 — the Windows twin of dev-config.Brewfile
+#
+# One winget ID per line; text after # is a comment. [group] lines start a group:
+#   [core]    always installed
+#   [cloud]   skipped with -NoCloud
+#   [ml]      skipped with -NoML
+#   [mobile]  skipped with -NoMobile
+#   [apps]    skipped with -NoApps
+# Installed earlier in setup-windows.ps1 (not listed here): PowerShell 7, VS Code,
+# Visual Studio, Git, GitHub CLI, Oh My Posh, fnm, Bun, .NET SDK.
+# Installed by dev-config.winget (runs last): Windows Terminal, PowerToys, Coreutils.
+
+[core]
+astral-sh.uv                    # Python versions, venvs, packages
+GoLang.Go
+pnpm.pnpm
+DenoLand.Deno
+BurntSushi.ripgrep.MSVC
+sharkdp.fd
+junegunn.fzf
+sharkdp.bat
+eza-community.eza
+ajeetdsouza.zoxide
+jqlang.jq
+MikeFarah.yq
+JesseDuffield.lazygit
+dandavison.delta                # nicer git diffs
+direnv.direnv                   # per-project env vars
+Kitware.CMake
+Ninja-build.Ninja
+FiloSottile.mkcert              # trusted HTTPS on localhost
+DuckDB.cli
+PostgreSQL.PostgreSQL.17
+Docker.DockerDesktop            # Docker (uses the WSL 2 backend)
+Anthropic.ClaudeCode
+7zip.7zip
+
+[cloud]
+Hashicorp.Terraform
+Amazon.AWSCLI
+Microsoft.AzureCLI
+Google.CloudSDK
+Fly-io.flyctl
+
+[ml]
+Ollama.Ollama                   # run local LLMs
+ElementLabs.LMStudio
+ggml.llamacpp                   # run & quantize GGUF models
+Gyan.FFmpeg                     # audio/video datasets
+
+[mobile]
+Azul.Zulu.17.JDK                # JDK 17 for Android / React Native
+Google.AndroidStudio
+# Flutter has no winget package — setup-windows.ps1 clones the stable SDK to ~\local\tools\flutter
+
+[apps]
+Google.Chrome
+Mozilla.Firefox
+Bruno.Bruno                     # API client
+Figma.Figma

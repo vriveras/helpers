@@ -417,7 +417,7 @@ if [ -x "$CODE_BIN" ]; then
         ext="$(echo "${ext%%#*}" | tr -d '[:space:]')"
         [ -z "$ext" ] && continue
         lower="$(echo "$ext" | tr '[:upper:]' '[:lower:]')"
-        if echo "$INSTALLED_EXT" | grep -qx "$lower"; then continue; fi
+        if grep -qx "$lower" <<< "$INSTALLED_EXT"; then continue; fi
         if "$CODE_BIN" --install-extension "$ext" --force &>/dev/null < /dev/null; then
             EXT_NEW=$((EXT_NEW + 1))
         else

@@ -12,6 +12,22 @@ export PATH="$HOME/.local/bin:$PATH"
 # ── Config ────────────────────────────────────────────────────────────────────
 PYTHON_VERSION="${PYTHON_VERSION:-3.12}"     # best-supported version across ML libs
 ML_VENV="${ML_VENV:-$HOME/.venvs/ml}"
+RAW_BASE="https://raw.githubusercontent.com/vriveras/helpers/main/scripts"
+
+# Shared files (ml-requirements.txt, ml-smoke-test.py) live next to this script;
+# when piped from curl there is no checkout, so fetch them from the repo.
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+shared_file() {
+    if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$1" ]; then
+        echo "$SCRIPT_DIR/$1"
+    else
+        local tmp="${TMPDIR:-/tmp}/helpers-$1"
+        curl -fsSL "$RAW_BASE/$1" -o "$tmp" && echo "$tmp"
+    fi
+}
 
 # ── Log File ──────────────────────────────────────────────────────────────────
 LOG_DIR="$HOME/local/logs"
@@ -98,8 +114,8 @@ uv python install "$PYTHON_VERSION"
 ok "Python ${PYTHON_VERSION} available via uv"
 
 log "Installing global Python CLIs (ruff, jupyterlab, hf)..."
-for tool in ruff jupyterlab "huggingface_hub[cli]"; do
-    uv tool install --quiet "$tool" 2>/dev/null || uv tool upgrade --quiet "${tool%%\[*}" 2>/dev/null || true
+for tool in ruff jupyterlab huggingface_hub; do
+    uv tool install --quiet "$tool" 2>/dev/null || uv tool upgrade --quiet "$tool" 2>/dev/null || true
 done
 ok "ruff, jupyter-lab, hf on PATH (~/.local/bin)"
 
@@ -124,24 +140,10 @@ pip_install() {
 }
 
 section "PyTorch + AI Libraries"
-# macOS PyTorch wheels from PyPI include the Metal (MPS) backend — no special index.
-pip_install "PyTorch (MPS)" torch torchvision torchaudio
-pip_install "HuggingFace stack (training & fine-tuning)" \
-    transformers datasets accelerate peft trl evaluate tokenizers \
-    sentencepiece safetensors "huggingface_hub[cli]" sentence-transformers
-pip_install "Scientific & data" \
-    numpy scipy pandas polars pyarrow scikit-learn \
-    matplotlib seaborn plotly tqdm rich python-dotenv
-# Research: building & training custom architectures from scratch
-# (looped / weight-tied / recurrent-depth transformers, nanoGPT-style experiments)
-pip_install "Model research toolkit" \
-    einops x-transformers lightning hydra-core omegaconf \
-    tiktoken torchinfo jaxtyping pytest
-pip_install "Classic ML" xgboost lightgbm optuna
-pip_install "Experiment tracking" wandb tensorboard mlflow
-pip_install "Notebooks" jupyterlab ipykernel ipywidgets
-pip_install "Serving & export" onnx onnxruntime fastapi "uvicorn[standard]" gradio
-pip_install "LLM SDKs" anthropic openai
+# Same package list on every platform (scripts/ml-requirements.txt). --torch-backend auto
+# picks the standard PyTorch build here, whose Metal (MPS) backend drives the Apple GPU.
+pip_install "Shared ML stack (ml-requirements.txt: PyTorch, HF, research toolkit, tracking…)" \
+    --torch-backend auto -r "$(shared_file ml-requirements.txt)"
 if [ "$ARCH" = "arm64" ]; then
     # MLX: Apple's array framework; mlx-lm does LoRA/QLoRA fine-tuning on-device.
     pip_install "MLX (Apple Silicon training & LoRA fine-tuning)" mlx mlx-lm coremltools
@@ -174,59 +176,14 @@ ok "~/.zshrc → PYTORCH_ENABLE_MPS_FALLBACK, HF_HOME, 'ml' alias"
 
 # ── Verification ──────────────────────────────────────────────────────────────
 section "Verification"
-log "PyTorch + MPS check:"
-if "$ML_VENV/bin/python" - <<'PYEOF'
-import torch
-print(f"  PyTorch {torch.__version__}")
-mps = torch.backends.mps.is_available()
-print(f"  MPS (Apple GPU) available: {mps}")
-if mps:
-    x = torch.randn(1024, 1024, device="mps")
-    print(f"  Matmul on GPU OK: {(x @ x.T).shape}")
-PYEOF
-then
-    ok "PyTorch verified"
-else
-    warn "PyTorch check failed"
-fi
-
-log "Looped transformer smoke test (weight-tied block × 8 loops, trains on GPU):"
-if "$ML_VENV/bin/python" - <<'PYEOF'
-import time, torch, torch.nn as nn
-dev = "mps" if torch.backends.mps.is_available() else "cpu"
-torch.manual_seed(0)
-
-class Looped(nn.Module):
-    """One shared transformer block applied n_loops times (looped / recurrent-depth)."""
-    def __init__(self, vocab=64, d=128, heads=4, n_loops=8):
-        super().__init__()
-        self.emb = nn.Embedding(vocab, d)
-        self.block = nn.TransformerEncoderLayer(d, heads, 4 * d, dropout=0.0,
-                                                batch_first=True, norm_first=True)
-        self.n_loops, self.head = n_loops, nn.Linear(d, vocab)
-    def forward(self, x, n_loops=None):
-        h = self.emb(x)
-        for _ in range(n_loops or self.n_loops):
-            h = self.block(h)
-        return self.head(h)
-
-# Task: copy the input sequence (learnable in a few dozen steps).
-m = Looped().to(dev)
-opt = torch.optim.AdamW(m.parameters(), lr=3e-3)
-t0 = time.time()
-for step in range(60):
-    x = torch.randint(0, 64, (32, 32), device=dev)
-    loss = nn.functional.cross_entropy(m(x).reshape(-1, 64), x.reshape(-1))
-    opt.zero_grad(); loss.backward(); opt.step()
-    if step == 0: first = loss.item()
-last = loss.item()
-with torch.no_grad():  # vary depth at test time — the point of looped models
-    m(torch.randint(0, 64, (4, 32), device=dev), n_loops=16)
-print(f"  device={dev}  loss {first:.2f} → {last:.2f}  ({time.time()-t0:.1f}s, 60 steps)")
-assert last < first, "loss did not decrease"
-PYEOF
-then
-    ok "Looped transformer trains on $( [ "$ARCH" = arm64 ] && echo 'the Apple GPU (MPS)' || echo CPU )"
+log "GPU + looped transformer smoke test (scripts/ml-smoke-test.py, shared with WSL/Windows):"
+SMOKE_OUT="$("$ML_VENV/bin/python" "$(shared_file ml-smoke-test.py)" 2>&1)" && SMOKE_RC=0 || SMOKE_RC=$?
+echo "$SMOKE_OUT" | grep -v '^SMOKE_TEST_DEVICE='
+SMOKE_DEV="$(echo "$SMOKE_OUT" | sed -n 's/^SMOKE_TEST_DEVICE=//p')"
+if [ "$SMOKE_RC" -eq 0 ] && [ "$SMOKE_DEV" = "mps" ]; then
+    ok "Looped transformer trains on the Apple GPU (MPS)"
+elif [ "$SMOKE_RC" -eq 0 ]; then
+    warn "Looped transformer trains, but on ${SMOKE_DEV:-cpu} — no Apple GPU found"
 else
     warn "Looped transformer smoke test failed — see log"
 fi

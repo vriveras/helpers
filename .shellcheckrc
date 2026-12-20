@@ -1,0 +1,2 @@
+# Messages print "~/..." for display on purpose
+disable=SC2088

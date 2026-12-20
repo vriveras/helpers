@@ -1,8 +1,14 @@
-# AI Development Tools Setup Script (Windows + NVIDIA RTX 6000)
-# CUDA, cuDNN, PyTorch, Triton, and WSL AI environment
+# AI Development Tools Setup Script (Windows + NVIDIA GPU)
+# CUDA toolkit, the shared ML environment (~\.venvs\ml, same packages as macOS / WSL),
+# a looped-transformer GPU smoke test, then the same setup inside WSL (setup-ai-wsl.sh).
+# Run on its own, or let setup-windows.ps1 call it when an NVIDIA GPU is present.
 
 # ── Self-elevate if not running as admin ─────────────────────────────────────
 if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    if (-not $PSCommandPath) {
+        Write-Host "  ✗  Open PowerShell as Administrator, then run the irm | iex command again." -ForegroundColor Red
+        return
+    }
     Write-Host "  ⚠  Not running as Administrator — requesting elevation..." -ForegroundColor Yellow
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
     try {
@@ -27,10 +33,12 @@ if ($PSScriptRoot) {
     if (-not (Test-Path $ScriptDir)) { New-Item -ItemType Directory -Path $ScriptDir -Force | Out-Null }
     $baseUrl = "https://raw.githubusercontent.com/vriveras/helpers/main/scripts"
     Write-Host "  " -NoNewline; Write-Host "→" -ForegroundColor Blue -NoNewline; Write-Host " Running via Invoke-Expression — downloading companion files..."
-    try {
-        Invoke-WebRequest -Uri "$baseUrl/setup-ai-wsl.sh" -OutFile (Join-Path $ScriptDir "setup-ai-wsl.sh") -UseBasicParsing
-    } catch {
-        # Will handle missing WSL script later
+    foreach ($f in @("setup-ai-wsl.sh", "ml-requirements.txt", "ml-smoke-test.py")) {
+        try {
+            Invoke-WebRequest -Uri "$baseUrl/$f" -OutFile (Join-Path $ScriptDir $f) -UseBasicParsing
+        } catch {
+            Write-Host "  ⚠  Could not download $f from GitHub: $_" -ForegroundColor Yellow
+        }
     }
 }
 
@@ -52,7 +60,7 @@ function Fail    { param([string]$msg) Write-Host "  " -NoNewline; Write-Host "�
 function Section { param([string]$msg) Write-Host ""; Write-Host "┌─ $msg " -ForegroundColor Cyan -NoNewline; Write-Host "────────────────────────────────────────" -ForegroundColor DarkGray; $script:currentSection = $msg }
 
 # ── Banner ───────────────────────────────────────────────────────────────────
-Clear-Host
+if (-not $env:SETUP_NO_BANNER) { Clear-Host }
 Write-Host @"
 
   ██╗   ██╗██████╗ ██╗██╗   ██╗███████╗██████╗  █████╗ ███████╗
@@ -173,142 +181,63 @@ if ($cudaInstalled) {
     }
 }
 
-# ── cuDNN ────────────────────────────────────────────────────────────────────
-Section "cuDNN"
-$cudnnFound = $false
-
-# Check if cuDNN is already in the CUDA toolkit path
-if ($cudaPath) {
-    $cudnnDlls = Get-ChildItem -Path (Join-Path $cudaPath "bin") -Filter "cudnn*.dll" -ErrorAction SilentlyContinue
-    if ($cudnnDlls) {
-        $cudnnFound = $true
-        Ok "cuDNN libraries found in $cudaPath\bin ($($cudnnDlls.Count) DLLs)"
-    }
-}
-
-# Check if cuDNN is installed via pip (nvidia-cudnn-cu12 package)
-if (-not $cudnnFound -and (Get-Command python -ErrorAction SilentlyContinue)) {
-    $cudnnPipPath = python -c "import importlib.util; spec = importlib.util.find_spec('nvidia.cudnn'); print(spec.submodule_search_locations[0] if spec else '')" 2>$null
-    if ($cudnnPipPath -and (Test-Path $cudnnPipPath)) {
-        $cudnnBin = Join-Path $cudnnPipPath "bin"
-        if (Test-Path $cudnnBin) {
-            $cudnnDlls = Get-ChildItem -Path $cudnnBin -Filter "cudnn*.dll" -ErrorAction SilentlyContinue
-            if ($cudnnDlls) {
-                $cudnnFound = $true
-                Ok "cuDNN found via pip nvidia-cudnn-cu12 ($($cudnnDlls.Count) DLLs in $cudnnBin)"
-            }
-        }
-    }
-}
-
-# Install cuDNN via pip if not found anywhere
-if (-not $cudnnFound) {
-    if (Get-Command python -ErrorAction SilentlyContinue) {
-        Log "Installing cuDNN via pip (nvidia-cudnn-cu12)..."
-        python -m pip install --quiet nvidia-cudnn-cu12 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            $cudnnPipPath = python -c "import importlib.util; spec = importlib.util.find_spec('nvidia.cudnn'); print(spec.submodule_search_locations[0] if spec else '')" 2>$null
-            if ($cudnnPipPath -and (Test-Path $cudnnPipPath)) {
-                $cudnnBin = Join-Path $cudnnPipPath "bin"
-                if (Test-Path $cudnnBin) {
-                    # Add to current session PATH
-                    $env:Path = "$cudnnBin;$env:Path"
-                    Ok "cuDNN installed via pip and added to PATH ($cudnnBin)"
-                } else {
-                    Ok "nvidia-cudnn-cu12 installed (PyTorch will find it automatically)"
-                }
-            } else {
-                Ok "nvidia-cudnn-cu12 installed (PyTorch will find it automatically)"
-            }
-        } else {
-            Warn "pip install nvidia-cudnn-cu12 failed — PyTorch bundles cuDNN so this is non-blocking"
-            Warn "For standalone CUDA dev: download from https://developer.nvidia.com/cudnn"
-        }
-    } else {
-        Warn "Python not available yet — cuDNN will be installed with PyTorch libraries later"
-    }
-}
-
-# ── Python Environment ───────────────────────────────────────────────────────
-Section "Python Environment"
-$pyenvAvailable = [bool](Get-Command pyenv -ErrorAction SilentlyContinue)
-$pythonVersion = "3.11.9"
-
-if ($pyenvAvailable) {
-    # Check if target version is already installed
-    $installedVersions = pyenv versions 2>$null
-    if ($installedVersions -match $pythonVersion) {
-        Ok "Python $pythonVersion already installed via pyenv"
-    } else {
-        Log "Installing Python $pythonVersion via pyenv..."
-        pyenv install $pythonVersion 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            Ok "Python $pythonVersion installed via pyenv"
-        } else {
-            Warn "pyenv install failed — check pyenv-win installation"
-        }
-    }
-    Log "Setting pyenv global to $pythonVersion..."
-    pyenv global $pythonVersion 2>$null
-    pyenv rehash 2>$null
-    # Refresh PATH for pyenv shims
+# ── ML Environment (uv) ──────────────────────────────────────────────────────
+# Same package list as macOS and WSL (ml-requirements.txt). uv's --torch-backend auto
+# reads the NVIDIA driver and installs the matching CUDA build of PyTorch; PyTorch
+# bundles cuDNN, so no separate cuDNN install is needed for training.
+# Native tools write progress to stderr, which Windows PowerShell 5.1 turns into
+# terminating errors under 'Stop'; this section checks exit codes itself.
+$ErrorActionPreference = 'Continue'
+Section "ML Environment (uv)"
+$env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+    Log "Installing uv via winget..."
+    winget install --id astral-sh.uv --exact --source winget --accept-package-agreements --accept-source-agreements --silent --disable-interactivity 2>$null | Out-Null
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
-} else {
-    Warn "pyenv-win not found — run setup-windows.ps1 first to install pyenv-win"
-    Warn "Checking for system Python as fallback..."
 }
-
-# Verify Python
-if (Get-Command python -ErrorAction SilentlyContinue) {
-    $pyVer = python --version 2>$null
-    Ok "$pyVer available"
+$mlVenv = Join-Path $HOME ".venvs\ml"
+$mlPython = Join-Path $mlVenv "Scripts\python.exe"
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+    Warn "uv not available — restart the terminal and re-run"
 } else {
-    Warn "Python not found in PATH — install Python $pythonVersion and re-run"
-}
-
-# ── PyTorch + AI Libraries (Windows) ─────────────────────────────────────────
-Section "PyTorch + AI Libraries (Windows)"
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    Warn "Python not available — skipping PyTorch installation"
-} else {
-    Log "Upgrading pip..."
-    python -m pip install --upgrade pip --quiet 2>$null
-
-    Log "Installing PyTorch with CUDA 12.4 support..."
-    python -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124 --quiet 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        Ok "PyTorch with CUDA 12.4 installed"
+    Ok "$(uv --version)"
+    uv python install 3.12 2>$null | Out-Null
+    if (Test-Path $mlPython) {
+        Log "Reusing existing venv: $mlVenv"
     } else {
-        Warn "PyTorch installation may have had issues (exit code: $LASTEXITCODE)"
+        uv venv $mlVenv --python 3.12 2>$null | Out-Null
     }
+    if (Test-Path $mlPython) { Ok "venv ready → activate with: ml" } else { Warn "Could not create $mlVenv" }
 
-    Log "Installing Hugging Face ecosystem and ML tools..."
-    python -m pip install transformers accelerate bitsandbytes datasets evaluate safetensors tokenizers huggingface-hub --quiet 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        Ok "Hugging Face libraries installed"
+    $reqFile = Join-Path $ScriptDir "ml-requirements.txt"
+    if (Test-Path $reqFile) {
+        Log "Installing the shared ML stack (PyTorch CUDA, HF, research toolkit, tracking…) — this takes a while..."
+        uv pip install --python $mlPython --upgrade --torch-backend auto -r $reqFile
+        if ($LASTEXITCODE -eq 0) { Ok "Shared ML stack (ml-requirements.txt)" } else { Warn "Some ML packages failed — see the log" }
     } else {
-        Warn "Some Hugging Face packages may have failed (exit code: $LASTEXITCODE)"
+        Warn "ml-requirements.txt not found next to this script"
     }
+    # NVIDIA extras that have Windows builds (flash-attn and deepspeed are Linux-only → WSL)
+    Log "Installing CUDA extras for Windows (bitsandbytes, triton-windows)..."
+    uv pip install --python $mlPython --upgrade bitsandbytes triton-windows
+    if ($LASTEXITCODE -eq 0) { Ok "bitsandbytes + Triton (triton-windows)" } else { Warn "CUDA extras failed — see the log" }
 
-    Ok "Triton — skipped on Windows (Linux/WSL only, will be installed by setup-ai-wsl.sh)"
+    & $mlPython -m ipykernel install --user --name ml --display-name "Python (ml)" 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { Ok "Kernel 'Python (ml)' registered — pick it in VS Code / Jupyter" }
 
-    Log "Installing build tools (ninja, packaging, wheel, setuptools)..."
-    python -m pip install ninja packaging wheel setuptools --quiet 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        Ok "Build tools installed"
-    } else {
-        Warn "Some build tools may have failed"
-    }
-
-    # Verify PyTorch + CUDA
-    Log "Verifying PyTorch CUDA availability..."
-    $torchCheck = python -c "import torch; avail = torch.cuda.is_available(); dev = torch.cuda.get_device_name(0) if avail else 'N/A'; print('PyTorch ' + torch.__version__ + ', CUDA available: ' + str(avail) + ', Device: ' + dev)" 2>$null
-    if ($torchCheck) {
-        Ok $torchCheck
-    } else {
-        Warn "Could not verify PyTorch — try: python -c `"import torch; print(torch.cuda.is_available())`""
+    $smokeTest = Join-Path $ScriptDir "ml-smoke-test.py"
+    if (Test-Path $smokeTest) {
+        Log "GPU + looped transformer smoke test (ml-smoke-test.py, shared with macOS / WSL):"
+        $smokeOut = & $mlPython $smokeTest 2>&1
+        $smokeRc = $LASTEXITCODE
+        $smokeOut | Where-Object { $_ -notmatch '^SMOKE_TEST_DEVICE=' } | ForEach-Object { Write-Host $_ }
+        $smokeDev = ($smokeOut | Select-String '^SMOKE_TEST_DEVICE=(.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1)
+        if ($smokeRc -eq 0 -and $smokeDev -eq "cuda") { Ok "Looped transformer trains on the NVIDIA GPU (CUDA)" }
+        elseif ($smokeRc -eq 0) { Warn "Looped transformer trains, but on $smokeDev — PyTorch cannot see the GPU" }
+        else { Warn "Looped transformer smoke test failed — see the log" }
     }
 }
+$ErrorActionPreference = 'Stop'
 
 # ── WSL CUDA/AI Development ──────────────────────────────────────────────────
 Section "WSL CUDA/AI Development"
@@ -395,26 +324,6 @@ if ($cudaPath) {
     Warn "nvcc: not found in PATH"
 }
 
-# Python
-if (Get-Command python -ErrorAction SilentlyContinue) {
-    $pyVer = python --version 2>$null
-    Ok "Python: $pyVer"
-} else {
-    Warn "Python: not found"
-}
-
-# torch.cuda
-if (Get-Command python -ErrorAction SilentlyContinue) {
-    $cudaAvail = python -c "import torch; print('YES' if torch.cuda.is_available() else 'NO')" 2>$null
-    if ($cudaAvail -eq "YES") {
-        Ok "torch.cuda.is_available(): True"
-    } elseif ($cudaAvail -eq "NO") {
-        Warn "torch.cuda.is_available(): False — CUDA may need restart or driver update"
-    } else {
-        Warn "torch not importable — verify installation"
-    }
-}
-
 # WSL CUDA check
 if ($wslAvailable -and $ubuntuInstalled) {
     $wslNvidiaSmi = wsl -d $ubuntuDistro -- nvidia-smi --query-gpu=name --format=csv,noheader 2>$null
@@ -464,8 +373,8 @@ Write-Host ""
 
 Write-Host "  Next steps:" -ForegroundColor White
 Write-Host "  1." -ForegroundColor DarkGray -NoNewline; Write-Host "  Restart your terminal to pick up PATH changes"
-Write-Host "  2." -ForegroundColor DarkGray -NoNewline; Write-Host "  Verify GPU: " -NoNewline; Write-Host "python -c `"import torch; print(torch.cuda.is_available())`"" -ForegroundColor Cyan
-Write-Host "  3." -ForegroundColor DarkGray -NoNewline; Write-Host "  In WSL: " -NoNewline; Write-Host "bash ~/local/sources/helpers/scripts/setup-ai-wsl.sh" -ForegroundColor Cyan
+Write-Host "  2." -ForegroundColor DarkGray -NoNewline; Write-Host "  Activate the ML env: " -NoNewline; Write-Host "ml" -ForegroundColor Cyan -NoNewline; Write-Host "   (or pick the 'Python (ml)' kernel in VS Code)"
+Write-Host "  3." -ForegroundColor DarkGray -NoNewline; Write-Host "  flash-attn / deepspeed: use WSL — " -NoNewline; Write-Host "curl -fsSL https://raw.githubusercontent.com/vriveras/helpers/main/scripts/setup-ai-wsl.sh | bash" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  Log file: $logFile" -ForegroundColor DarkGray
 Write-Host "  Finished: $(Get-Date -Format 'HH:mm')" -ForegroundColor DarkGray

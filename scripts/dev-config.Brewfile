@@ -15,6 +15,7 @@ tap "oven-sh/bun"
 brew "git"
 brew "git-lfs"                  # large files / model weights
 brew "gh"                       # GitHub CLI
+cask "git-credential-manager"   # browser sign-in for git push (HTTPS)
 brew "lazygit"
 brew "git-delta"                # nicer git diffs
 brew "wget"

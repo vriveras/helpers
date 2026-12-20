@@ -232,6 +232,12 @@ if have delta; then
     git config --global merge.conflictStyle zdiff3
 fi
 git lfs install --skip-repo &>/dev/null || true
+if have git-credential-manager; then
+    git-credential-manager configure &>/dev/null || true
+    ok "Git Credential Manager — git push signs in through the browser"
+else
+    warn "Git Credential Manager not found — brew install --cask git-credential-manager"
+fi
 git config --global alias.tree "log --graph --pretty=format:'%C(yellow)%h%Creset%C(auto)%d%Creset %s %Cblue[%an]%Creset %Cgreen(%ar)%Creset' --abbrev-commit --all"
 ok "user: $(git config --global user.name || echo '?') <$(git config --global user.email || echo '?')>"
 ok "Alias ready — use: git tree"
